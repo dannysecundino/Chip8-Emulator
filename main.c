@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
 
     Audio audio;
     if (audio_init(&audio) != 0)
-        fprintf(stderr, "Aviso: rodando sem som\n"); // não é fatal
+        fprintf(stderr, "Warning: Running without sound.\n"); // it's not fatal
 
     int running = 1;
 
