@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "chip8.h"
 #include "gui.h"
+#include "audio.h"
 
 #define WINDOW_SCALE     12   // 64x32 -> 768x384
 #define CYCLES_PER_FRAME 10   // ~600 instructions/s at 60 frames/s
@@ -25,6 +26,10 @@ int main(int argc, char **argv) {
     if (gui_init(&gui, "CHIP-8", WINDOW_SCALE) != 0)
         return 1;
 
+    Audio audio;
+    if (audio_init(&audio) != 0)
+        fprintf(stderr, "Aviso: rodando sem som\n"); // não é fatal
+
     int running = 1;
 
     while (running) {
@@ -40,6 +45,9 @@ int main(int argc, char **argv) {
         // Timers tick at 60 Hz, so once per frame
         chip8_update_timers(&chip8);
 
+        // Audio: beep if sound_timer > 0
+        audio_set_beep(&audio, chip8.sound_timer > 0);
+
         // Video
         gui_draw(&gui, chip8.display);
 
@@ -49,6 +57,7 @@ int main(int argc, char **argv) {
             SDL_Delay(FRAME_MS - elapsed);
     }
 
+    audio_destroy(&audio);
     gui_destroy(&gui);
     return 0;
 }
