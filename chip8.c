@@ -1,14 +1,28 @@
-#include <stdint.h>
+#include "chip8.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
-// #include <assert.h> // tests
 
-#define MEMORY_SIZE 4096
-#define STACK_SIZE 16
-#define DISPLAY_WIDTH 64
-#define DISPLAY_HEIGHT 32
+// CHIP-8 fontset (each character is 5 bytes)
+const uint8_t fontset[80] = {
+    0xF0, 0x90, 0x90, 0x90, 0xF0, // 0
+    0x20, 0x60, 0x20, 0x20, 0x70, // 1
+    0xF0, 0x10, 0xF0, 0x80, 0xF0, // 2
+    0xF0, 0x10, 0xF0, 0x10, 0xF0, // 3
+    0x90, 0x90, 0xF0, 0x10, 0x10, // 4
+    0xF0, 0x80, 0xF0, 0x10, 0xF0, // 5
+    0xF0, 0x80, 0xF0, 0x90, 0xF0, // 6
+    0xF0, 0x10, 0x20, 0x40, 0x40, // 7
+    0xF0, 0x90, 0xF0, 0x90, 0xF0, // 8
+    0xF0, 0x90, 0xF0, 0x10, 0xF0, // 9
+    0xF0, 0x90, 0xF0, 0x90, 0x90, // A
+    0xE0, 0x90, 0xE0, 0x90, 0xE0, // B
+    0xF0, 0x80, 0x80, 0x80, 0xF0, // C
+    0xE0, 0x90, 0x90, 0x90, 0xE0, // D
+    0xF0, 0x80, 0xF0, 0x80, 0xF0, // E
+    0xF0, 0x80, 0xF0, 0x80, 0x80  // F
+};
 
 /*
 This code is a C implementation of an CHIP-8 emulator.
@@ -17,39 +31,6 @@ which are typically small games or applications.
 The emulator handles the CHIP-8 instruction set, memory management,
 input handling, and display rendering.
 */
-
-typedef struct{
-    // RAM memory
-    uint8_t memory[MEMORY_SIZE];
-
-    // "Register File"
-    uint8_t V[16]; // V0-VF (VF also acts as a flag register)
-    uint16_t I;         // used to store memory addresses, so only the lowest (rightmost) 12 bits are usually used
-    
-    uint16_t PC;        // Program Counter
-    uint8_t SP;         // Stack Pointer
-    
-    uint8_t delay_timer;
-    uint8_t sound_timer;
-
-    // Stack
-    uint16_t stack[STACK_SIZE];
-
-    // Peripherals
-    uint8_t keyboard[16];
-
-    uint8_t display[DISPLAY_WIDTH * DISPLAY_HEIGHT];
-
-} Chip8;
-
-typedef struct {
-    uint8_t type;
-    uint8_t x;
-    uint8_t y;
-    uint8_t n;
-    uint8_t kk;
-    uint16_t nnn;
-} DecodedOpcode;
 
 // initialize the chip8 emulator
 void chip8_init(Chip8 *chip8){
@@ -68,6 +49,7 @@ void chip8_init(Chip8 *chip8){
 
     // clear memory and stack
     memset(chip8->memory, 0, sizeof(chip8->memory));
+    memcpy(chip8->memory, fontset, sizeof(fontset)); // load fontset into memory
 
     memset(chip8->stack, 0, sizeof(chip8->stack));
 
@@ -275,19 +257,51 @@ void chip8_execute(Chip8 *chip8, DecodedOpcode decoded){
         case 0xC:
             chip8->V[decoded.x] = ((uint8_t)(rand() % 256)) & decoded.kk;
             break;
-        case 0xD:
-            
+        
+        case 0xD:{  // DXYN - DRW Vx, Vy, nibble
+            uint8_t x = chip8->V[decoded.x] % DISPLAY_WIDTH;
+            uint8_t y = chip8->V[decoded.y] % DISPLAY_HEIGHT;
+
+            uint8_t height = decoded.n;
+            chip8->V[0xF] = 0;
+
+            for (int row = 0; row < height; row++) {
+                uint8_t sprite_byte = chip8->memory[chip8->I + row];
+
+                for (int col = 0; col < 8; col++) {
+                    uint8_t sprite_pixel = (sprite_byte >> (7 - col)) & 1;
+
+                    if (sprite_pixel) {
+                        int pixel_x = (x + col) % DISPLAY_WIDTH;
+                        int pixel_y = (y + row) % DISPLAY_HEIGHT;
+
+                        int index = pixel_y * DISPLAY_WIDTH + pixel_x;
+
+                        if (chip8->display[index] == 1)
+                            chip8->V[0xF] = 1;
+
+                        chip8->display[index] ^= 1;
+                    }
+                }
+            }
+
             break;
+        }
+
         case 0xE:
             switch (decoded.kk) {
                 case 0x9E: // EX9E - SKP Vx
-                    if (chip8->keyboard[chip8->V[decoded.x]])
-                        chip8->PC += 2; // Skip next instruction
+                    if (chip8->V[decoded.x] < 16 &&
+                        chip8->keyboard[chip8->V[decoded.x]]) {
+                        chip8->PC += 2;
+                    }
                     break;
 
                 case 0xA1: // EXA1 - SKNP Vx
-                    if (!chip8->keyboard[chip8->V[decoded.x]])
-                        chip8->PC += 2; // Skip next instruction
+                    if (chip8->V[decoded.x] < 16 &&
+                        !chip8->keyboard[chip8->V[decoded.x]]) {
+                        chip8->PC += 2;
+                    }
                     break;
 
                 default:
@@ -296,6 +310,74 @@ void chip8_execute(Chip8 *chip8, DecodedOpcode decoded){
             }
             break;
         case 0xF:
+            switch(decoded.kk) {
+                case 0x07: // FX07 - LD Vx, DT
+                    chip8->V[decoded.x] = chip8->delay_timer;
+                    break;
+
+                case 0x0A: { // FX0A - LD Vx, K
+                    int key_pressed = 0;
+                    for (int i = 0; i < 16; i++) {
+                        if (chip8->keyboard[i]) {
+                            chip8->V[decoded.x] = i;
+                            key_pressed = 1;
+                            break;
+                        }
+                    }
+                    if (!key_pressed) {
+                        chip8->PC -= 2; // Repeat this instruction
+                    }
+                    break;
+                }
+
+                case 0x15: // FX15 - LD DT, Vx
+                    chip8->delay_timer = chip8->V[decoded.x];
+                    break;
+
+                case 0x18: // FX18 - LD ST, Vx
+                    chip8->sound_timer = chip8->V[decoded.x];
+                    break;
+
+                case 0x1E: // FX1E - ADD I, Vx
+                    chip8->I += chip8->V[decoded.x];
+                    break;
+
+                case 0x29:
+                    if (chip8->V[decoded.x] < 16)
+                        chip8->I = chip8->V[decoded.x] * 5;
+                    break;
+
+                case 0x33: {
+                    if (chip8->I > MEMORY_SIZE - 3)
+                        break;
+
+                    uint8_t value = chip8->V[decoded.x];
+
+                    chip8->memory[chip8->I + 2] = value % 10;
+                    value /= 10;
+                    chip8->memory[chip8->I + 1] = value % 10;
+                    value /= 10;
+                    chip8->memory[chip8->I] = value % 10;
+                    break;
+                }
+
+                case 0x55: // FX55 - LD [I], Vx
+                    if (chip8->I > MEMORY_SIZE - (decoded.x + 1))
+                        break;
+
+                    for (int i = 0; i <= decoded.x; i++)
+                        chip8->memory[chip8->I + i] = chip8->V[i];
+
+                    break;
+
+                case 0x65: // FX65 - LD Vx, [I]
+                    if (chip8->I > MEMORY_SIZE - (decoded.x + 1))
+                        break;
+
+                    for (int i = 0; i <= decoded.x; i++)
+                        chip8->V[i] = chip8->memory[chip8->I + i];
+                    break;
+            }
             break;
         default:
             // Invalid opcode
@@ -303,7 +385,23 @@ void chip8_execute(Chip8 *chip8, DecodedOpcode decoded){
     }
 }
 
-// main (tests)
-int main(void) {
-    return 0;
+// cycle fetch-decode-execute
+void chip8_cycle(Chip8 *chip8) {
+    uint16_t opcode = chip8_fetch(chip8);
+    DecodedOpcode decoded = chip8_decode(opcode);
+    chip8_execute(chip8, decoded);
 }
+
+void chip8_update_timers(Chip8 *chip8) {
+    if (chip8->delay_timer > 0)
+        chip8->delay_timer--;
+
+    if (chip8->sound_timer > 0) {
+        if (chip8->sound_timer == 1) {
+            // Beep sound
+        }
+        chip8->sound_timer--;
+    }
+}
+
+
