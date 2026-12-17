@@ -42,11 +42,11 @@ int main(int argc, char **argv) {
         for (int i = 0; i < CYCLES_PER_FRAME; i++)
             chip8_cycle(&chip8);
 
-        // Timers tick at 60 Hz, so once per frame
-        chip8_update_timers(&chip8);
-
         // Audio: beep if sound_timer > 0
         audio_set_beep(&audio, chip8.sound_timer > 0);
+
+        // Timers tick at 60 Hz, so once per frame
+        chip8_update_timers(&chip8);
 
         // Video
         gui_draw(&gui, chip8.display);

@@ -3,11 +3,11 @@
 #include <stdio.h>
 
 #define SAMPLE_RATE 44100
-#define FREQUENCY   440.0   // Lá 440 Hz
-#define AMPLITUDE   3000    // volume (máx. 32767), baixo para não estourar o ouvido
-#define RAMP_STEP   0.002   // quanto o volume sobe/desce por amostra
+#define FREQUENCY   440.0   // 440 Hz
+#define AMPLITUDE   10000    // volume (máx. 32767), low volume to avoid clipping when mixing with other sounds
+#define RAMP_STEP   0.002   // how fast the volume ramps up/down (0.0 to 1.0), lower = smoother
 
-// Roda numa thread própria do SDL, então só mexe no que é do Audio
+// Runs in the audio thread, called by SDL when it needs more audio samples
 static void audio_callback(void *userdata, Uint8 *stream, int len) {
     Audio *audio = (Audio *)userdata;
     int16_t *out = (int16_t *)stream;
@@ -17,13 +17,13 @@ static void audio_callback(void *userdata, Uint8 *stream, int len) {
     double step   = FREQUENCY / SAMPLE_RATE;
 
     for (int i = 0; i < samples; i++) {
-        // Suaviza a entrada e a saída do som (sem "click")
+        // Smoothly ramp the volume up or down to avoid clicks
         if (audio->gain < target)
             audio->gain = (audio->gain + RAMP_STEP > target) ? target : audio->gain + RAMP_STEP;
         else if (audio->gain > target)
             audio->gain = (audio->gain - RAMP_STEP < target) ? target : audio->gain - RAMP_STEP;
 
-        // Onda quadrada
+        // Generate a square wave sample
         int16_t value = (audio->phase < 0.5) ? AMPLITUDE : -AMPLITUDE;
         out[i] = (int16_t)(value * audio->gain);
 
@@ -57,7 +57,7 @@ int audio_init(Audio *audio) {
         return -1;
     }
 
-    SDL_PauseAudioDevice(audio->device, 0); // começa a puxar amostras (em silêncio)
+    SDL_PauseAudioDevice(audio->device, 0); // start playing audio
     return 0;
 }
 
